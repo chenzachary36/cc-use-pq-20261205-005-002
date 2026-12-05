@@ -40,8 +40,18 @@ export function matchRoute(service, method, url) {
   if (method === 'GET' && path === '/v1/audit') {
     return { status: 200, run: () => service.audit(page(url, true)) };
   }
-  if ((match = /^\/v1\/sites\/([^/]+)(?:\/(policy|status|incidents))?$/.exec(path))) {
+  if (method === 'GET' && (path === '/v1/capacity' || path === '/v1/quota' || path === '/v1/limits')) {
+    query(url, []);
+    return { status: 200, run: () => service.capacityOverview() };
+  }
+  if (method === 'PUT' && (path === '/v1/capacity' || path === '/v1/quota' || path === '/v1/limits')) {
+    query(url, []);
+    return { json: true, status: 200, run: (body) => service.configureCapacity(body) };
+  }
+  if ((match = /^\/v1\/sites\/([^/]+)(?:\/(policy|status|incidents|capacity|quota|budget|limits|pending-limit))?$/.exec(path))) {
     const [, site, action] = match;
+    const siteCapacityAction = action === 'capacity' || action === 'quota' || action === 'budget'
+      || action === 'limits' || action === 'pending-limit';
     if (method === 'POST' && !action) {
       query(url, []);
       return { json: true, status: 201, run: (body) => service.createSite(site, body) };
@@ -57,6 +67,14 @@ export function matchRoute(service, method, url) {
     if (method === 'GET' && action === 'incidents') {
       return { status: 200, run: () => service.incidents(site, page(url, false)) };
     }
+    if (method === 'GET' && siteCapacityAction) {
+      query(url, []);
+      return { status: 200, run: () => service.siteCapacity(site) };
+    }
+    if (method === 'PUT' && siteCapacityAction) {
+      query(url, []);
+      return { json: true, status: 200, run: (body) => service.setSiteCapacity(site, body) };
+    }
   }
   if (method === 'POST' && path === '/v1/gateways') {
     query(url, []);
@@ -70,6 +88,16 @@ export function matchRoute(service, method, url) {
   if (method === 'GET' && (match = /^\/v1\/gateways\/([^/]+)\/progress$/.exec(path))) {
     query(url, []);
     return { status: 200, run: () => service.progress(match[1]) };
+  }
+  if (method === 'GET' && (match = /^\/v1\/gateways\/([^/]+)\/backpressure$/.exec(path))) {
+    query(url, ['after', 'limit']);
+    return {
+      status: 200,
+      run: () => service.gatewayBackpressure(match[1], {
+        after: parameter(url.searchParams.get('after') ?? '0', 'after', Number.MAX_SAFE_INTEGER),
+        limit: parameter(url.searchParams.get('limit') ?? '50', 'limit', PAGE_LIMIT, 1),
+      }),
+    };
   }
   if (method === 'GET' && (match = /^\/v1\/gateways\/([^/]+)\/epochs\/([^/]+)$/.exec(path))) {
     query(url, []);

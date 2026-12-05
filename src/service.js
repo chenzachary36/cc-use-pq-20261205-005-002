@@ -2,6 +2,17 @@ import { auditPage, appendAudit } from './ledger/chain.js';
 import { gatewayProgress } from './intake/progress.js';
 import { discardHeld, lookupReceipt } from './intake/receipts.js';
 import { ingestBatch } from './intake/sequence.js';
+import {
+  backpressurePage,
+  capacityOptions,
+  configureStationCapacity,
+  initializeCapacity,
+  siteCapacityRequest,
+  siteCapacityView,
+  setSitePendingLimit,
+  stationCapacityRequest,
+  stationCapacityView,
+} from './intake/capacity.js';
 import { openDatabase, queries } from './store/database.js';
 import { enrollGateway, enrollment, historicalKey, revocation, revokeKey, rotateKey, rotation } from './trust/registry.js';
 import { acknowledge, acknowledgement } from './watch/acknowledgements.js';
@@ -12,10 +23,18 @@ import { changeRequest, insertSite, lookupSite, publicPolicy, replacePolicy, sit
 import { parseBatch } from './wire/packet.js';
 import { id, integer, MAX_ORDINAL, MAX_TIME } from './wire/shape.js';
 
-export function createService({ database, clock = Date.now }) {
+export function createService({ database, clock = Date.now, capacity, limits, quota } = {}) {
   const db = openDatabase(database);
   const q = queries(db);
   const now = () => integer(clock(), 'server time', 1, MAX_TIME);
+  const rawCapacity = capacity ?? limits ?? quota ?? {};
+  const capacityOverrides = capacityOptions({
+    globalPendingLimit: rawCapacity.globalPendingLimit
+      ?? rawCapacity.globalLimit ?? rawCapacity.stationLimit ?? rawCapacity.totalPendingLimit,
+    sitePendingLimit: rawCapacity.sitePendingLimit
+      ?? rawCapacity.siteLimit ?? rawCapacity.perSiteLimit ?? rawCapacity.shareLimit,
+  });
+  q.write(() => initializeCapacity(q, capacityOverrides, now()));
   return {
     createSite(siteId, value) {
       const site = id(siteId, 'site');
@@ -87,6 +106,66 @@ export function createService({ database, clock = Date.now }) {
     },
     progress(gateway) {
       return gatewayProgress(q, id(gateway, 'gateway'), now());
+    },
+    capacityOverview() {
+      return q.read(() => stationCapacityView(q, now()));
+    },
+    capacity() {
+      return q.read(() => stationCapacityView(q, now()));
+    },
+    configureCapacity(value) {
+      const request = stationCapacityRequest(value);
+      return q.write(() => configureStationCapacity(q, request, now()));
+    },
+    updateCapacity(value) {
+      const request = stationCapacityRequest(value);
+      return q.write(() => configureStationCapacity(q, request, now()));
+    },
+    setCapacity(value) {
+      const request = stationCapacityRequest(value);
+      return q.write(() => configureStationCapacity(q, request, now()));
+    },
+    limitsOverview() {
+      return q.read(() => stationCapacityView(q, now()));
+    },
+    configureLimits(value) {
+      const request = stationCapacityRequest(value);
+      return q.write(() => configureStationCapacity(q, request, now()));
+    },
+    siteCapacity(site) {
+      return q.read(() => siteCapacityView(q, id(site, 'site'), now()));
+    },
+    setSiteCapacity(site, value) {
+      const siteId = id(site, 'site');
+      const request = siteCapacityRequest(value);
+      return q.write(() => setSitePendingLimit(q, siteId, request.pendingLimit, now()));
+    },
+    gatewayBackpressure(gateway, page) {
+      return q.read(() => backpressurePage(q, id(gateway, 'gateway'), page ?? {}));
+    },
+    // Descriptive aliases for the same capacity surface.
+    quotaOverview() {
+      return q.read(() => stationCapacityView(q, now()));
+    },
+    configureQuota(value) {
+      const request = stationCapacityRequest(value);
+      return q.write(() => configureStationCapacity(q, request, now()));
+    },
+    siteQuota(site) {
+      return q.read(() => siteCapacityView(q, id(site, 'site'), now()));
+    },
+    setSiteQuota(site, value) {
+      const siteId = id(site, 'site');
+      const request = siteCapacityRequest(value);
+      return q.write(() => setSitePendingLimit(q, siteId, request.pendingLimit, now()));
+    },
+    siteBudget(site) {
+      return q.read(() => siteCapacityView(q, id(site, 'site'), now()));
+    },
+    setSiteBudget(site, value) {
+      const siteId = id(site, 'site');
+      const request = siteCapacityRequest(value);
+      return q.write(() => setSitePendingLimit(q, siteId, request.pendingLimit, now()));
     },
     key(gateway, epoch) {
       return historicalKey(q, id(gateway, 'gateway'), integer(epoch, 'epoch', 1, MAX_ORDINAL));

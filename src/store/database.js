@@ -1,17 +1,30 @@
 import { DatabaseSync } from 'node:sqlite';
-import { SCHEMA, VERSION } from './schema.js';
+import { MIGRATIONS, SCHEMA, VERSION } from './schema.js';
 
 export function openDatabase(filename) {
   const db = new DatabaseSync(filename);
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
     const version = db.prepare('PRAGMA user_version').get().user_version;
-    if (![0, VERSION].includes(version)) {
+    const supported = [0, VERSION, ...Object.keys(MIGRATIONS).map(Number)];
+    if (!supported.includes(version)) {
       throw new Error(`Unsupported database schema ${version}`);
     }
     db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
     if (version === 0) {
       transaction(db, () => db.exec(`${SCHEMA} PRAGMA user_version = ${VERSION};`));
+    } else if (version < VERSION) {
+      let current = version;
+      transaction(db, () => {
+        while (current < VERSION) {
+          const migration = MIGRATIONS[current];
+          if (!migration) {
+            throw new Error(`Unsupported database schema ${current}`);
+          }
+          db.exec(migration);
+          current += 1;
+        }
+      });
     }
     return db;
   } catch (error) {

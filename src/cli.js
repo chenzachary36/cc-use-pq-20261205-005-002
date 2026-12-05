@@ -18,6 +18,27 @@ function input(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
+function capacityFromEnv() {
+  const capacity = {};
+  const read = (name, key) => {
+    const raw = process.env[name];
+    if (raw === undefined || raw === '') {
+      return;
+    }
+    if (!/^(0|[1-9][0-9]*)$/.test(raw)) {
+      throw new Error(`${name} must be a decimal integer`);
+    }
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value > 1_000_000) {
+      throw new Error(`${name} is out of bounds`);
+    }
+    capacity[key] = value;
+  };
+  read('FIELDLINK_GLOBAL_PENDING_LIMIT', 'globalPendingLimit');
+  read('FIELDLINK_SITE_PENDING_LIMIT', 'sitePendingLimit');
+  return capacity;
+}
+
 async function serve(args) {
   const { values } = parseArgs({
     args,
@@ -27,7 +48,7 @@ async function serve(args) {
     throw new Error('--database is required');
   }
   const port = integer(Number(values.port), 'port', 0, 65535);
-  const service = createService({ database: values.database });
+  const service = createService({ database: values.database, capacity: capacityFromEnv() });
   let server;
   try {
     server = createHttpServer({ service, operatorToken: process.env.FIELDLINK_OPERATOR_TOKEN });

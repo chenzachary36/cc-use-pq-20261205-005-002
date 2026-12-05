@@ -3,6 +3,7 @@ import { authenticate } from '../trust/registry.js';
 import { applyReading } from '../watch/incidents.js';
 import { lookupSite } from '../watch/policy.js';
 import { FUTURE_SKEW_MS, REORDER_WINDOW } from '../wire/packet.js';
+import { admitPendingFrame } from './capacity.js';
 import { eventForFrame, frameRow, publicReceipt, retainFrame } from './receipts.js';
 
 function identity(data) {
@@ -60,6 +61,18 @@ function accept(q, frame, now) {
   }
   if (sequence <= trust.contiguous || sequence > trust.contiguous + REORDER_WINDOW) {
     return denied(data, 'outside-window');
+  }
+  // The next contiguous position is a gap-filling frame: it is staged and
+  // immediately drained in this transaction, releasing the prefix it completes,
+  // so it is never charged against the pending-space cap. Every other new frame
+  // becomes held occupancy and must fit the authenticated site share and the
+  // station-wide total. Capacity-blocked frames write no frame row and no
+  // receipt, leaving the identical original safe to resend.
+  if (sequence !== trust.contiguous + 1) {
+    const decision = admitPendingFrame(q, frame, now);
+    if (!decision.admitted) {
+      return decision.result;
+    }
   }
   retainFrame(q, frame, now);
   if (sequence === trust.contiguous + 1) {

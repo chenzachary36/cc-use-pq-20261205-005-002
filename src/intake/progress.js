@@ -1,6 +1,7 @@
 import { REORDER_WINDOW } from '../wire/packet.js';
 import { MAX_ORDINAL } from '../wire/shape.js';
 import { lookupGateway } from '../trust/registry.js';
+import { gatewayCapacitySection } from './capacity.js';
 
 function missingRanges(contiguous, held) {
   const gaps = [];
@@ -23,6 +24,10 @@ export function gatewayProgress(q, gateway, now) {
       WHERE gateway = ? AND epoch = ? AND state = 'held' ORDER BY sequence`, gateway, registered.epoch);
     const observedThrough = held.at(-1)?.sequence ?? epoch.contiguous;
     const oldest = held.reduce((age, row) => Math.max(age, now - row.received_at), 0);
+    // Capacity backpressure is reported separately from durably staged frames
+    // (`held`), sequence gaps (`gaps`) and monitoring alarms (site status):
+    // these attempts never became frame positions.
+    const capacity = gatewayCapacitySection(q, gateway, now);
     return {
       site: registered.site,
       gateway,
@@ -34,6 +39,7 @@ export function gatewayProgress(q, gateway, now) {
       held: held.map((row) => ({ sequence: row.sequence, receivedAt: row.received_at })),
       gaps: missingRanges(epoch.contiguous, held),
       oldestHeldAgeMs: held.length ? oldest : null,
+      ...capacity,
       evaluatedAt: now,
     };
   });
